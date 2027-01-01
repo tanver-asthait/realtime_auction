@@ -17,6 +17,10 @@ export class AuctionState {
   @Prop({ default: 0 })
   timer: number;
 
+  // Seconds left before a requested sale goes through (0 = no sale requested)
+  @Prop({ default: 0 })
+  sellCountdown: number;
+
   @Prop({ default: false })
   isRunning: boolean;
 }

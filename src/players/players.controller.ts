@@ -58,11 +58,4 @@ export class PlayersController {
     console.log(`Fetching players for team ID: ${teamId}`);
     return this.playersService.findByTeam(teamId);
   }
-
-  @Post('actions/reset-all')
-  @HttpCode(HttpStatus.OK)
-  async resetAllPlayersToPending() {
-    console.log('Resetting all players to PENDING status');
-    return this.playersService.resetAllPlayersToPending();
-  }
 }

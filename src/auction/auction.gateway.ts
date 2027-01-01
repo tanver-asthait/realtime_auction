@@ -11,7 +11,6 @@ import {
 import { Server, Socket } from 'socket.io';
 import { Logger } from '@nestjs/common';
 import { AuctionService } from './auction.service';
-import { PlayersService } from '../players/players.service';
 
 interface BidPayload {
   playerId: string;
@@ -20,7 +19,7 @@ interface BidPayload {
 }
 
 interface StartAuctionPayload {
-  playerId: string;
+  playerId?: string;
 }
 
 interface NextPlayerPayload {
@@ -55,10 +54,7 @@ export class AuctionGateway
 
   private logger: Logger = new Logger('AuctionGateway');
 
-  constructor(
-    private readonly auctionService: AuctionService,
-    private readonly playersService: PlayersService,
-  ) {}
+  constructor(private readonly auctionService: AuctionService) {}
 
   afterInit(server: Server) {
     this.logger.log('WebSocket Gateway Initialized');
@@ -118,11 +114,8 @@ export class AuctionGateway
     } catch (error) {
       this.logger.error(`Error handling bid: ${error.message}`);
       return {
-        event: 'bidError',
-        data: {
-          success: false,
-          error: error.message,
-        },
+        event: 'auctionError',
+        data: { message: error.message, code: 'bid' },
       };
     }
   }
@@ -148,144 +141,60 @@ export class AuctionGateway
   // ==================== ADMIN EVENTS ====================
 
   /**
-   * Admin event: Start auction for a specific player
-   * Payload: { playerId }
+   * Admin event: Start the auction
+   * Payload: { playerId? } - a random player is picked if not provided
    */
   @SubscribeMessage('startAuction')
   async handleStartAuction(
     @MessageBody() payload: StartAuctionPayload,
     @ConnectedSocket() client: Socket,
   ) {
-    this.logger.log(`Start auction request: ${JSON.stringify(payload)}`);
-
-    try {
-      await this.auctionService.startAuction(payload.playerId);
-
-      return {
-        event: 'auctionStarted',
-        data: {
-          success: true,
-          playerId: payload.playerId,
-        },
-      };
-    } catch (error) {
-      this.logger.error(`Error starting auction: ${error.message}`);
-      this.broadcastError({
-        message: error.message,
-        code: 'START_AUCTION_ERROR',
-      });
-      return {
-        event: 'auctionStartError',
-        data: {
-          success: false,
-          error: error.message,
-        },
-      };
-    }
+    return this.runAdminAction(client, 'startAuction', async () => {
+      await this.auctionService.startAuction(payload?.playerId);
+    });
   }
 
   /**
-   * Admin event: Move to next player
-   * Payload: { playerId? } - optional, will auto-select next unsold player if not provided
+   * Admin event: Move to next player (only when no player is live)
+   * Payload: { playerId? } - a random player is picked if not provided
    */
   @SubscribeMessage('nextPlayer')
   async handleNextPlayer(
     @MessageBody() payload: NextPlayerPayload,
     @ConnectedSocket() client: Socket,
   ) {
-    this.logger.log(`Next player request: ${JSON.stringify(payload)}`);
-
-    try {
-      let playerId = payload?.playerId;
-
-      // If no playerId provided, get the next unsold player
-      if (!playerId) {
-        const nextUnsoldPlayer = await this.playersService.findNextUnsold();
-
-        if (!nextUnsoldPlayer) {
-          throw new Error('No more unsold players available');
-        }
-
-        playerId = nextUnsoldPlayer._id.toString();
-        this.logger.log(
-          `Auto-selected next unsold player: ${nextUnsoldPlayer.name} (${playerId})`,
-        );
-      }
-
-      await this.auctionService.nextPlayer(playerId);
-
-      return {
-        event: 'nextPlayerSet',
-        data: {
-          success: true,
-          playerId: playerId,
-        },
-      };
-    } catch (error) {
-      this.logger.error(`Error setting next player: ${error.message}`);
-      this.broadcastError({
-        message: error.message,
-        code: 'NEXT_PLAYER_ERROR',
-      });
-      return {
-        event: 'nextPlayerError',
-        data: {
-          success: false,
-          error: error.message,
-        },
-      };
-    }
+    return this.runAdminAction(client, 'nextPlayer', async () => {
+      await this.auctionService.startAuction(payload?.playerId);
+    });
   }
 
   /**
-   * Admin event: Sell player (end auction and assign to highest bidder)
-   * Payload: { playerId? } - playerId is optional, will use current player if not provided
+   * Admin event: Start the "going, going, gone" countdown for the current
+   * player. The sale goes through when it ends, unless somebody bids.
+   * Payload: { playerId? } - defaults to the current player
    */
   @SubscribeMessage('sellPlayer')
   async handleSellPlayer(
     @MessageBody() payload: SellPlayerPayload,
     @ConnectedSocket() client: Socket,
   ) {
-    this.logger.log(`Sell player request: ${JSON.stringify(payload)}`);
+    return this.runAdminAction(client, 'sellPlayer', async () => {
+      await this.auctionService.sellPlayer(payload?.playerId);
+    });
+  }
 
-    try {
-      // If no playerId provided, get it from current auction state
-      let playerId = payload?.playerId;
-
-      if (!playerId) {
-        const currentState = await this.auctionService.getAuctionStatus();
-        playerId = currentState.currentPlayerId;
-
-        if (!playerId) {
-          throw new Error('No player currently in auction');
-        }
-
-        this.logger.log(`Using current player ID: ${playerId}`);
-      }
-
-      const result = await this.auctionService.sellPlayer(playerId);
-
-      return {
-        event: 'playerSold',
-        data: {
-          success: true,
-          ...result,
-        },
-      };
-    } catch (error) {
-      this.logger.error(`Error selling player: ${error.message}`);
-      this.broadcastError({
-        message: error.message,
-        code: 'SELL_PLAYER_ERROR',
-      });
-      return {
-        event: 'sellPlayerError',
-        data: {
-          success: false,
-          error: error.message,
-        },
-      };
-    }
+  /**
+   * Admin event: Mark the current player as unsold (only without bids)
+   * Payload: { playerId? } - defaults to the current player
+   */
+  @SubscribeMessage('unsoldPlayer')
+  async handleUnsoldPlayer(
+    @MessageBody() payload: SellPlayerPayload,
+    @ConnectedSocket() client: Socket,
+  ) {
+    return this.runAdminAction(client, 'unsoldPlayer', async () => {
+      await this.auctionService.markUnsold(payload?.playerId);
+    });
   }
 
   /**
@@ -332,7 +241,11 @@ export class AuctionGateway
   /**
    * Broadcast timer update to all connected clients
    */
-  broadcastTimerUpdate(timerData: { timer: number; isRunning: boolean }) {
+  broadcastTimerUpdate(timerData: {
+    timer: number;
+    sellCountdown: number;
+    isRunning: boolean;
+  }) {
     this.server.emit('timerUpdate', timerData);
   }
 
@@ -369,21 +282,41 @@ export class AuctionGateway
   }
 
   /**
-   * Broadcast error to all clients
+   * Broadcast that all sales were cleared, so clients reload teams and players
    */
-  broadcastError(error: { message: string; code?: string }) {
-    this.logger.error(`Broadcasting error: ${error.message}`);
-    this.server.emit('auctionError', error);
+  broadcastAuctionReset() {
+    this.server.emit('auctionReset', {});
   }
 
   // ==================== HELPER METHODS ====================
+
+  /**
+   * Run an admin action. Errors only go to the admin who triggered it.
+   */
+  private async runAdminAction(
+    client: Socket,
+    name: string,
+    action: () => Promise<void>,
+  ) {
+    this.logger.log(`Admin action: ${name}`);
+    try {
+      await action();
+      return { event: 'adminActionDone', data: { action: name } };
+    } catch (error) {
+      this.logger.error(`Error in ${name}: ${error.message}`);
+      return {
+        event: 'auctionError',
+        data: { message: error.message, code: name },
+      };
+    }
+  }
 
   /**
    * Send current auction state to a specific client
    */
   private async sendCurrentStateToClient(client: Socket) {
     try {
-      const currentState = await this.auctionService.getAuctionStatus();
+      const currentState = await this.auctionService.getFormattedAuctionState();
       client.emit('stateUpdate', currentState);
       this.logger.log(`Sent current state to client ${client.id}`);
     } catch (error) {

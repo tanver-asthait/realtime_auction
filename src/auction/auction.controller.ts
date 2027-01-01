@@ -30,7 +30,7 @@ export class AuctionController {
 
   @Post('end/:playerId')
   async endAuction(@Param('playerId') playerId: string) {
-    return this.auctionService.endAuction(playerId);
+    return this.auctionService.sellPlayer(playerId);
   }
 
   @Get('status')
@@ -46,7 +46,6 @@ export class AuctionController {
   @Post('reset')
   @HttpCode(HttpStatus.OK)
   async resetAuction() {
-    await this.auctionService.resetAuction();
-    return { message: 'Auction reset successfully' };
+    return this.auctionService.resetAuction();
   }
 }
