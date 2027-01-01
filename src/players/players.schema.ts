@@ -7,6 +7,7 @@ export enum PlayerStatus {
   PENDING = 'pending',
   AUCTIONING = 'auctioning',
   SOLD = 'sold',
+  UNSOLD = 'unsold',
 }
 
 @Schema({ timestamps: true })

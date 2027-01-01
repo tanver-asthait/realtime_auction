@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
+import { randomInt } from 'crypto';
 import { Player, PlayerDocument, PlayerStatus } from './players.schema';
 import { CreatePlayerDto } from './dto/create-player.dto';
 import { UpdatePlayerDto } from './dto/update-player.dto';
@@ -53,9 +54,22 @@ export class PlayersService {
     return this.playerModel.find({ boughtBy: teamId }).exec();
   }
 
-  async findNextUnsold(): Promise<PlayerDocument | null> {
-    // Find the first player with status PENDING (unsold)
-    return this.playerModel.findOne({ status: PlayerStatus.PENDING }).exec();
+  /**
+   * Pick the next player to auction, uniformly at random.
+   * Fresh (PENDING) players always come first. UNSOLD players are only
+   * picked once there are no fresh players left.
+   */
+  async pickRandomForAuction(): Promise<string | null> {
+    for (const status of [PlayerStatus.PENDING, PlayerStatus.UNSOLD]) {
+      const candidates = await this.playerModel
+        .find({ status })
+        .select('_id')
+        .exec();
+      if (candidates.length > 0) {
+        return candidates[randomInt(candidates.length)]._id.toString();
+      }
+    }
+    return null;
   }
 
   async assignToTeam(
